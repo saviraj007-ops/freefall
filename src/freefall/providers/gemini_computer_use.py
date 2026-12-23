@@ -16,7 +16,8 @@ import sys
 from typing import Any, AsyncIterator, Mapping, Sequence
 
 from ..act.keys import normalize_key
-from ..commands import MAX_TYPE_CHARS, MAX_WAIT_MS
+from ..commands import MAX_OPEN_CHARS, MAX_TYPE_CHARS, MAX_WAIT_MS
+from ..open_links import link_error
 from ._http import sse_json
 from .gemini import output_budget
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
@@ -333,6 +334,19 @@ def action_to_lines(
         lines.append(f"hold mouse {button}" if action == "mouse_down" else "release mouse")
         return lines
 
+    if action == "open_app":
+        app = data.get("app_name")
+        if isinstance(app, str) and app.strip() and len(app.strip()) <= MAX_OPEN_CHARS and app.strip().isprintable():
+            return [f"open {quote_arg(app.strip())}"]
+        return [_unsupported_say(action, data, f"invalid app_name {app!r}")]
+    if action == "navigate":
+        url = data.get("url")
+        if (isinstance(url, str) and len(url.strip()) <= MAX_OPEN_CHARS
+                and url.strip().lower().startswith(("http://", "https://"))
+                and link_error(url.strip()) is None):
+            return [f"open {quote_arg(url.strip())}"]
+        return [_unsupported_say(action, data, f"invalid url {url!r}")]
+
     # Known Gemini actions without a direct command grammar equivalent, plus any unknown action:
     # always produce a `say` line so nothing is silently dropped.
     detail_parts: list[str] = []
@@ -340,10 +354,6 @@ def action_to_lines(
         pt = _extract_xy(data, width, height)
         if pt is not None:
             detail_parts.append(f"at ({pt[0]}, {pt[1]})")
-    elif action == "navigate" and isinstance(data.get("url"), str):
-        detail_parts.append(f"url={data['url']}")
-    elif action == "open_app" and isinstance(data.get("app_name"), str):
-        detail_parts.append(f"app={data['app_name']}")
     return [_unsupported_say(action or "unknown", data, ", ".join(detail_parts))]
 
 

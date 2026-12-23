@@ -133,7 +133,9 @@ fn leaves_field_then_types(line: &Line) -> bool {
     }
 }
 
-const KEEP_FRAMES: usize = 16;
+// Mappings are tiny (region + frame size); keep enough that a slow planner
+// turn (tens of seconds on a local model, #2921) cannot outlive its frame.
+const KEEP_FRAMES: usize = 1024;
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -615,6 +617,17 @@ impl<T: Transport> Client<T> {
             .iter()
             .find(|(s, _)| *s == seq)
             .map(|(_, m)| *m)
+            // Frame evicted during a slow turn (#2921): if every retained
+            // mapping is identical (unchanged full-screen geometry), the
+            // latest maps coordinates exactly as the evicted frame did.
+            .or_else(|| {
+                let (oldest, _) = self.frames.front()?;
+                if seq == 0 || seq >= *oldest {
+                    return None; // never existed, not evicted
+                }
+                let (_, latest) = self.frames.back()?;
+                self.frames.iter().all(|(_, m)| m == latest).then_some(*latest)
+            })
             .ok_or("no_frame_mapping")?;
         let events = plan::plan(&line, &mapping)?;
         if self.cfg.mode == Mode::DryRun {

@@ -408,6 +408,35 @@ def test_cloud_transcription_gets_the_language_too(monkeypatch):
     assert seen["url"].endswith("/audio/transcriptions") and urls == ["https://api.openai.com/v1"]
 
 
+def test_gemini_transcription_minimizes_thinking_and_retries_without_it(monkeypatch):
+    import asyncio
+    import json as _json
+
+    import httpx
+
+    from freefall.audio.stt import GeminiTranscription
+
+    bodies = []
+
+    def handler(request):
+        bodies.append(_json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(400, json={"error": "thinkingConfig unsupported"})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "hello"}]}}]})
+
+    monkeypatch.setattr(
+        "freefall.audio.stt.client",
+        lambda base_url="": httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    stt = GeminiTranscription("gemini-4-neon", "key", "https://example.test/v1beta")
+    assert asyncio.run(stt.transcribe(b"\x00\x00" * 160, 16000)) == "hello"
+    first, second = (b["generationConfig"] for b in bodies)
+    assert first["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert first["maxOutputTokens"] == 256 + 2048  # thinking headroom
+    assert "thinkingConfig" not in second
+    assert second["maxOutputTokens"] == 256 + 2048
+
+
 def test_gemini_transcription_names_the_language_in_its_prompt():
     from freefall.audio.stt import GeminiTranscription
 
